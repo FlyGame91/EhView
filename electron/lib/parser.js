@@ -166,6 +166,42 @@ function parseDetail(html) {
   return { gid, title, titleJpn, category, uploader, thumb, meta, rating, favorited, tags, archiveUrl, torrentUrl, torrentCount, thumbs, pagesTotal };
 }
 
+/** 评论区：#cdiv 下每个 .c1 一条；.c4 标记的是 uploader 描述 */
+function parseComments(html) {
+  const $ = cheerio.load(html);
+  const out = [];
+  $('#cdiv .c1').each((i, el) => {
+    const $el = $(el);
+    const c3 = textOf($, $el.find('.c3'));
+    const author = textOf($, $el.find('.c3 a'));
+    const m = c3.match(/Posted on (.+?) by:/i);
+    const posted = m ? m[1].trim() : '';
+    // .c4 在普通评论里是 Vote+/- 按钮，只有 uploader 描述才含 "Uploader Comment"
+    const c4 = textOf($, $el.find('.c4'));
+    const isUploader = /Uploader Comment/i.test(c4);
+    const sm = textOf($, $el.find('.c5')).match(/Score\s*([+-]?\d+)/i);
+    const score = sm ? parseInt(sm[1], 10) : 0;
+    const $c6 = $el.find('.c6');
+    const idm = ($c6.attr('id') || '').match(/comment_(\d+)/);
+    const id = idm ? idm[1] : '';
+    const bodyHtml = $c6.html() || '';
+    const text = bodyHtml
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (!text && !author) return;
+    out.push({ id, author, posted, isUploader, score, text });
+  });
+  return out;
+}
+
 /** 单页图片 */
 function parseImagePage(html) {
   const $ = cheerio.load(html);
@@ -293,4 +329,4 @@ function parseFavorites(html) {
   return { ...list, cats };
 }
 
-module.exports = { parseList, parseDetail, parseImagePage, parseMpv, parseArchiver, parseTorrents, parseExchange, parseFavorites };
+module.exports = { parseList, parseDetail, parseComments, parseImagePage, parseMpv, parseArchiver, parseTorrents, parseExchange, parseFavorites };

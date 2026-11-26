@@ -457,3 +457,18 @@ table.tbl th { color: var(--text-3); font-weight: 500; }
   background: #161922; border-top: 1px solid #2c3242;
 }
 .hp-hint { color: #7b8398; font-size: 10px; }
+
+/* ===== 评论区 ===== */
+.comments .comment {
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  margin-bottom: 8px; background: var(--bg-2);
+}
+.comments .comment.uploader { border-color: var(--accent); }
+.comments .c-head { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+.comments .c-author { color: var(--text); font-weight: 600; }
+.comments .c-badge { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--accent); color: #fff; }
+.comments .c-body { white-space: pre-wrap; font-size: 13px; line-height: 1.6; color: var(--text-2); word-break: break-word; }
+.comments .comment-post textarea {
+  width: 100%; box-sizing: border-box; background: var(--bg-3); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px; color: var(--text); font-size: 13px; resize: vertical;
+}

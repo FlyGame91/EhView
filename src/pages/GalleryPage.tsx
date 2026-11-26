@@ -17,6 +17,9 @@ export default function GalleryPage({ gid, token, nav, toast, settings, listRetu
   const [savedTagSet, setSavedTagSet] = useState<Set<string>>(new Set());
   const [torrents, setTorrents] = useState<any>(null);
   const [showTorrents, setShowTorrents] = useState(false);
+  const [commentText, setCommentText] = useState('');
+  const [posting, setPosting] = useState(false);
+  const [commentErr, setCommentErr] = useState('');
   const [thumbs, setThumbs] = useState<any[]>([]);
   const [thumbPage, setThumbPage] = useState(0);
   const [pagesTotal, setPagesTotal] = useState(0);
@@ -199,6 +202,18 @@ export default function GalleryPage({ gid, token, nav, toast, settings, listRetu
 
   const meta = d.meta || {};
 
+  const submitComment = async () => {
+    const t = commentText.trim();
+    if (!t) return;
+    setPosting(true); setCommentErr('');
+    try {
+      const r = await api.postComment(gid, token, t);
+      if (r.ok) { setCommentText(''); toast('评论已发表'); await load(); }
+      else setCommentErr(r.error || '发表失败');
+    } catch (e: any) { setCommentErr(e.message); }
+    setPosting(false);
+  };
+
   const backToList = () => nav(listReturn || { name: 'search', query: '' });
 
   // 按图集标题搜索不同翻译版本：去掉 [社团]/[语言]/(原作) 等方括号内容，用引号精确匹配标题
@@ -312,6 +327,31 @@ export default function GalleryPage({ gid, token, nav, toast, settings, listRetu
           )}
         </div>
       )}
+
+      <div className="section comments" style={{ marginTop: 18 }}>
+        <h3>评论 <span className="hint">{(d.comments || []).length} 条</span></h3>
+        <div className="comment-list">
+          {(d.comments || []).map((c: any, i: number) => (
+            <div className={'comment' + (c.isUploader ? ' uploader' : '')} key={String(c.id || i)}>
+              <div className="c-head">
+                <span className="c-author">{c.author || '匿名'}</span>
+                <span className="c-time">{c.posted}</span>
+                {c.isUploader && <span className="c-badge">上传者</span>}
+              </div>
+              <div className="c-body">{c.text}</div>
+            </div>
+          ))}
+          {!(d.comments || []).length && <div className="hint">还没有评论</div>}
+        </div>
+        <div className="comment-post">
+          <textarea value={commentText} onChange={(e) => setCommentText(e.target.value)} rows={3}
+            placeholder="写评论…（支持 BBCode：粗体 / 斜体 / 下划线 / 删除线）" />
+          <div className="row" style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8 }}>
+            <button className="btn primary" onClick={submitComment} disabled={posting || !commentText.trim()}>{posting ? '发表中…' : '发表评论'}</button>
+            {commentErr && <span style={{ color: 'var(--err)', fontSize: 12 }}>{commentErr}</span>}
+          </div>
+        </div>
+      </div>
 
       <div className="page-title" style={{ marginTop: 22 }}>
         页面预览（{thumbs.length}{pagesTotal ? ' / ' + pagesTotal : ''}）

@@ -170,9 +170,28 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
   }, [idx, showSidebar]);
 
+  // 列表顺序：用于在最后一页无缝切到下一个图集
+  const navList = (listReturn && listReturn.list) || [];
+  const navPos = navList.findIndex((x: any) => String(x.gid) === String(gid));
+  const nextGallery = navPos >= 0 && navPos < navList.length - 1 ? navList[navPos + 1] : null;
+  const prevGallery = navPos > 0 ? navList[navPos - 1] : null;
+
+  // PageUp / PageDown：直接切换列表里的上一个 / 下一个图集（与当前页码无关）
+  const switchGallery = useCallback((dir: number) => {
+    const target = dir > 0 ? nextGallery : prevGallery;
+    if (!target) { toast(dir > 0 ? '已经是列表最后一个图集' : '已经是列表第一个图集'); return; }
+    nav({ name: 'reader', gid: target.gid, token: target.token, index: 0, title: target.title });
+  }, [nextGallery, prevGallery, nav, toast]);
+
   // 相对步进：用 idxRef 取实时页，避免同一渲染帧内连点多次只前进一页
   const step = useCallback((delta: number) => {
-    const n = Math.max(0, Math.min(pages.length - 1, idxRef.current + delta));
+    const curIdx = idxRef.current;
+    // 最后一页继续前进 → 切到列表里的下一个图集第一页
+    if (delta > 0 && curIdx >= pages.length - 1 && nextGallery) {
+      nav({ name: 'reader', gid: nextGallery.gid, token: nextGallery.token, index: 0, title: nextGallery.title });
+      return curIdx;
+    }
+    const n = Math.max(0, Math.min(pages.length - 1, curIdx + delta));
     idxRef.current = n;
     setIdx(n);
     setCur((c: any) => (c && c.idx === n ? c : null));
@@ -180,7 +199,7 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     if (pages.length) api.libSetRead(gid, n + 1, pages.length);
     if (stageRef.current) stageRef.current.scrollTop = 0;
     return n;
-  }, [pages.length, gid]);
+  }, [pages.length, gid, nextGallery, nav]);
 
   const go = useCallback((n: number) => {
     if (n < 0 || n >= pages.length) return;
@@ -195,8 +214,10 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === 'd') { e.preventDefault(); step(1); }
-      else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'a') { e.preventDefault(); step(-1); }
+      if (e.key === 'ArrowRight' || e.key === 'd') { e.preventDefault(); step(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'a') { e.preventDefault(); step(-1); }
+      else if (e.key === 'PageDown') { e.preventDefault(); switchGallery(1); }
+      else if (e.key === 'PageUp') { e.preventDefault(); switchGallery(-1); }
       else if (e.key === 'Home') { e.preventDefault(); go(0); }
       else if (e.key === 'End') { e.preventDefault(); go(pages.length - 1); }
       else if (e.key === 'Escape') { nav({ name: 'gallery', gid, token }); }
@@ -241,7 +262,7 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [idx, pages.length, go, cur]);
+  }, [idx, pages.length, go, cur, switchGallery]);
 
   // 切换缩放模式并持久化到设置
   const chooseMode = (m: any) => {
@@ -333,7 +354,7 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
             onChange={(e) => go(Math.max(0, Math.min(pages.length - 1, parseInt(e.target.value, 10) - 1)))}
             style={{ width: 58, background: 'var(--bg-3)', border: '1px solid var(--line)', borderRadius: 6, padding: '3px 6px', textAlign: 'center' }} />
           <span className="hint">/ {pages.length}</span>
-          <button className="btn sm" onClick={() => step(1)} disabled={idx >= pages.length - 1}>▶</button>
+          <button className="btn sm" onClick={() => step(1)} disabled={idx >= pages.length - 1 && !nextGallery}>▶</button>
         </div>
         <select value={mode} onChange={(e) => chooseMode(e.target.value)}
           style={{ background: 'var(--bg-3)', border: '1px solid var(--line)', borderRadius: 6, padding: '3px 6px' }}>

@@ -51,6 +51,9 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
   const busyRef = useRef(false);
   const nextRef = useRef('');
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const listKeyRef = useRef('');
+  // 恢复滚动位置期间禁止 onScroll 反写缓存，否则被 clamp 的中间值会覆盖真实目标值
+  const restoringRef = useRef(false);
 
   const fetchPage = useCallback(async (opts: any, append: boolean) => {
     if (busyRef.current) return;
@@ -83,6 +86,7 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
   // 条件变化 → 重置并加载第一页
   useEffect(() => {
     const key = route.query + '|f' + fCats + (noFilter ? '|nf' : '');
+    listKeyRef.current = key;
     const hit = searchMemo.get(key);
     if (hit && Date.now() - hit.ts < SEARCH_TTL) {
       // 从详情返回：直接恢复列表和滚动位置，不重新搜索
@@ -91,10 +95,28 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
       setTotal(hit.total || '');
       if (typeof hit.fCats === 'number') setFCats(hit.fCats);
       setLoading(false);
-      requestAnimationFrame(() => {
+      // 列表项是异步渲染的：单帧内 scrollHeight 还不够，scrollTop 会被夹到 0。
+      // 优先按「点进去的卡片索引」滚回那张卡片（不依赖列表总高度），再兜底用 scrollTop。
+      const targetScroll = hit.scrollTop || 0;
+      const lastIndex = typeof hit.lastIndex === 'number' ? hit.lastIndex : -1;
+      restoringRef.current = true;
+      const restore = (attempt = 0) => {
         const c = document.querySelector('.content') as HTMLElement | null;
-        if (c && hit.scrollTop) c.scrollTop = hit.scrollTop;
-      });
+        if (!c) { restoringRef.current = false; return; }
+        if (lastIndex >= 0) {
+          const cards = c.querySelectorAll('.card');
+          const el = cards[lastIndex] as HTMLElement | null;
+          if (el) el.scrollIntoView({ block: 'center' });
+        } else if (targetScroll) {
+          c.scrollTop = targetScroll;
+        }
+        const done = lastIndex >= 0
+          ? attempt >= 60
+          : (Math.abs(c.scrollTop - targetScroll) <= 4 || attempt >= 120);
+        if (!done) requestAnimationFrame(() => restore(attempt + 1));
+        else restoringRef.current = false;
+      };
+      requestAnimationFrame(() => restore());
       return;
     }
     setItems([]);
@@ -110,9 +132,11 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
     if (!c) return;
     const THRESHOLD = 900; // 距离底部 900px 就开始预取
     const onScroll = () => {
-      // 记住滚动位置，返回时还原
-      const mm = searchMemo.get(route.query + '|f' + fCats + (noFilter ? '|nf' : ''));
-      if (mm) mm.scrollTop = c.scrollTop;
+      // 记住滚动位置，返回时还原（恢复期间不反写，避免被 clamp 的中间值覆盖目标）
+      if (!restoringRef.current) {
+        const mm = searchMemo.get(listKeyRef.current);
+        if (mm) mm.scrollTop = c.scrollTop;
+      }
       if (!nextRef.current || busyRef.current) return;
       if (c.scrollHeight - c.scrollTop - c.clientHeight < THRESHOLD) {
         fetchPage({ cursor: nextRef.current }, true);
@@ -153,6 +177,8 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
   const loadMore = () => {
     if (nextRef.current && !busyRef.current) fetchPage({ cursor: nextRef.current }, true);
   };
+
+  const visibleItems = items.filter((it: any) => !hideAI || !(it.tags || []).some((t: string) => /^other:ai generated$/i.test(t)));
 
   return (
     <div className="page">
@@ -209,8 +235,8 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
       {!loading && !error && items.length === 0 && <div className="empty">没有结果</div>}
 
       <div className="grid">
-        {items.filter((it: any) => !hideAI || !(it.tags || []).some((t: string) => /^other:ai generated$/i.test(t))).map((it) => (
-          <GalleryCard key={it.gid} item={it} onClick={() => nav({ name: 'gallery', gid: it.gid, token: it.token })} nav={nav} toast={toast} settings={settings} />
+        {visibleItems.map((it, i) => (
+          <GalleryCard key={it.gid} item={it} onClick={() => { const mm = searchMemo.get(listKeyRef.current); if (mm) mm.lastIndex = i; nav({ name: 'gallery', gid: it.gid, token: it.token, list: visibleItems.map((x: any) => ({ gid: x.gid, token: x.token, title: x.title })) }); }} nav={nav} toast={toast} settings={settings} />
         ))}
       </div>
 

@@ -58,7 +58,7 @@ export default function FavoritesPage({ nav, toast }: any) {
       {err && <div className="warnbox">{err}</div>}
       {!loading && items.length === 0 && <div className="empty">收藏夹是空的</div>}
       <div className="grid">
-        {items.map((it) => <GalleryCard key={it.gid} item={it} onClick={() => nav({ name: 'gallery', gid: it.gid, token: it.token })} nav={nav} toast={toast} />)}
+        {items.map((it) => <GalleryCard key={it.gid} item={it} onClick={() => nav({ name: 'gallery', gid: it.gid, token: it.token, list: items.map((x: any) => ({ gid: x.gid, token: x.token, title: x.title })) })} nav={nav} toast={toast} />)}
       </div>
       <div className="pager">
         {loadingMore && <span className="hint">正在加载更多…</span>}

@@ -13,6 +13,39 @@ const tasks = new Map();
 let seq = 0;
 let emitter = null;
 
+function storePath() {
+  try { return path.join(require('electron').app.getPath('userData'), 'downloads.json'); } catch (e) { return null; }
+}
+
+/** 启动时恢复下载记录；重启后未完成的下载无法续传，标记为中断 */
+function load() {
+  const f = storePath();
+  if (!f) return;
+  try {
+    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    if (!Array.isArray(j)) return;
+    for (const t of j) {
+      if (!t || !t.id) continue;
+      if (t.status === 'running' || t.status === 'queued') { t.status = 'error'; t.error = '应用重启，下载中断'; t.speed = 0; }
+      tasks.set(t.id, t);
+      const n = parseInt(String(t.id).replace(/^t/, ''), 10);
+      if (n > seq) seq = n;
+    }
+  } catch (e) {}
+}
+
+let persistTimer = null;
+function persist() {
+  const f = storePath();
+  if (!f) return;
+  try { fs.writeFileSync(f, JSON.stringify(list())); } catch (e) {}
+}
+/** 写盘节流：进度每 500ms emit 一次，不必每次都落盘 */
+function schedulePersist() {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => { persistTimer = null; persist(); }, 1000);
+}
+
 /** 删除 = 移入同目录 .trash（用户级铁律：所有删除先入回收站） */
 function safeRemove(target) {
   try {
@@ -25,7 +58,7 @@ function safeRemove(target) {
   } catch (e) { return null; }
 }
 function setEmitter(fn) { emitter = fn; }
-function emit() { if (emitter) try { emitter(list()); } catch (e) {} }
+function emit() { schedulePersist(); if (emitter) try { emitter(list()); } catch (e) {} }
 
 function list() { return [...tasks.values()].map((t) => ({ ...t })); }
 
@@ -152,11 +185,12 @@ function cancel(id) {
   return true;
 }
 
-function remove(id) { tasks.delete(id); emit(); return true; }
+function remove(id) { tasks.delete(id); persist(); emit(); return true; }
 
 function clearFinished() {
   for (const [id, t] of tasks) if (t.status === 'done' || t.status === 'error' || t.status === 'canceled') tasks.delete(id);
+  persist();
   emit();
 }
 
-module.exports = { add, list, cancel, remove, clearFinished, setEmitter };
+module.exports = { add, list, cancel, remove, clearFinished, setEmitter, load };

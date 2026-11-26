@@ -100,12 +100,32 @@ async function gallery(gid, token) {
   const r = await http.text(url);
   if (r.status === 404) throw new Error('图集不存在');
   const d = parser.parseDetail(r.text);
+  d.comments = parser.parseComments(r.text);
   // 补 gdata
   try {
     const [m] = await gdata([{ gid, token }]);
     if (m) { d.title = unesc(m.title) || d.title; d.titleJpn = unesc(m.title_jpn) || d.titleJpn; d.tags = (m.tags || []).map((t) => { const i = t.indexOf(':'); return { ns: t.slice(0, i), name: t, strength: 'normal' }; }); d.rating = m.rating; d.pagesTotal = parseInt(m.filecount, 10) || d.pagesTotal; d.filesize = m.filesize; d.posted = m.posted; d.torrentcount = m.torrentcount; d.uploader = m.uploader || d.uploader; d.category = m.category || d.category; }
   } catch (e) {}
   return d;
+}
+
+/** 发表评论：POST 到 gallery 页面（表单字段 commenttext_new） */
+async function postComment(gid, token, text) {
+  const pageUrl = base() + '/g/' + gid + '/' + token + '/';
+  const body = 'commenttext_new=' + encodeURIComponent(String(text || ''));
+  const r = await http.text(pageUrl, {
+    method: 'POST',
+    body,
+    referer: pageUrl,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  });
+  if (r.status === 403) throw new Error('Cloudflare 拦截');
+  const t = r.text || '';
+  if (/requires you to log on/i.test(t)) throw new Error('需要登录后才能评论');
+  if (/not been a member long enough/i.test(t)) throw new Error('账号注册时间不足，暂时不能评论');
+  if (/Your comment was too short/i.test(t)) throw new Error('评论太短');
+  if (/flood control/i.test(t)) throw new Error('发得太快，请稍后再试');
+  return { ok: true, status: r.status };
 }
 
 /** 拉取详情页某一分页的缩略图（详情页每页 20 张，?p=0,1,2...） */
@@ -344,4 +364,4 @@ async function whoami() {
   return { loggedIn: true, username: (m && m[1]) || (m2 && m2[1]) || cfg.get().username || 'unknown' };
 }
 
-module.exports = { base, gdata, renewCookies, pageListCached, search, gallery, galleryThumbs, pageList, imagePage, archive, archiveCost, archivePoll, torrents, stats, favorites, addFavorite, removeFavorite, whoami, CATS, catsToMask };
+module.exports = { base, gdata, renewCookies, pageListCached, search, gallery, postComment, galleryThumbs, pageList, imagePage, archive, archiveCost, archivePoll, torrents, stats, favorites, addFavorite, removeFavorite, whoami, CATS, catsToMask };

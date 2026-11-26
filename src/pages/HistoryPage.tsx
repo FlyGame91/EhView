@@ -54,7 +54,7 @@ export default function HistoryPage({ nav, toast }: any) {
       <div className="grid">
         {items.map((it) => (
           <GalleryCard key={it.gid} item={{ ...it, thumb: it.cover }} nav={nav} toast={toast}
-            onClick={() => nav({ name: 'gallery', gid: it.gid, token: it.token })}
+            onClick={() => nav({ name: 'gallery', gid: it.gid, token: it.token, list: items.map((x: any) => ({ gid: x.gid, token: x.token, title: x.title })) })}
             extra={<div style={{ display: 'flex', justifyContent: 'flex-end' }}><button className="btn sm" onClick={(e) => del(it.gid, e)} title="删除记录并清除该画册缓存">删除</button></div>} />
         ))}
       </div>

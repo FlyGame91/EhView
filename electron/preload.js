@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('api', {
 
   search: (q) => ipcRenderer.invoke('eh:search', q),
   gallery: (gid, token) => ipcRenderer.invoke('eh:gallery', gid, token),
+  postComment: (gid, token, text) => ipcRenderer.invoke('eh:comment', gid, token, text),
   pages: (gid, token) => ipcRenderer.invoke('eh:pages', gid, token),
   thumbs: (gid, token, page) => ipcRenderer.invoke('eh:thumbs', gid, token, page),
   image: (pageToken, gid, index, opts) => ipcRenderer.invoke('eh:image', pageToken, gid, index, opts),

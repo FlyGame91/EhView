@@ -38,6 +38,7 @@ function createWindow() {
     width: 1440, height: 940, minWidth: 980, minHeight: 640,
     backgroundColor: '#141519',
     title: 'EhView',
+    icon: path.join(__dirname, '..', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -54,6 +55,8 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   const s = cfg.get();
+  // 下载记录持久化：必须在 app.setName 之后读，否则 userData 路径不对
+  try { download.load(); } catch (e) { console.warn('download.load', e.message); }
   // 先配 HostResolver 的 DoH，再挂代理 —— 顺序反了会让首批请求用错解析器
   // 先回收分区里残留的 QUIC 连接状态（必须在 session 创建之前）
   try {
@@ -297,6 +300,7 @@ ipcMain.handle('auth:closeChrome', () => { cookies.closeLoginChrome(); return { 
 /* ---- E-Hentai ---- */
 ipcMain.handle('eh:search', async (e, q) => { try { return { ok: true, ...(await eh.search(q)) }; } catch (err) { return { ok: false, error: err.message }; } });
 ipcMain.handle('eh:gallery', async (e, gid, token) => { try { return { ok: true, data: await eh.gallery(gid, token) }; } catch (err) { return { ok: false, error: err.message }; } });
+ipcMain.handle('eh:comment', async (e, gid, token, text) => { try { return { ok: true, data: await eh.postComment(gid, token, text) }; } catch (err) { return { ok: false, error: err.message }; } });
 ipcMain.handle('eh:pages', async (e, gid, token) => { try { return { ok: true, data: await eh.pageListCached(gid, token) }; } catch (err) { return { ok: false, error: err.message }; } });
 ipcMain.handle('eh:thumbs', async (e, gid, token, page) => { try { return { ok: true, data: await eh.galleryThumbs(gid, token, page || 0) }; } catch (err) { return { ok: false, error: err.message }; } });
 let keyMap = {};

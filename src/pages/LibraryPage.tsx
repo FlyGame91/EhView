@@ -77,7 +77,7 @@ export default function LibraryPage({ nav, toast }: any) {
       <div className="grid">
         {items.map((it) => (
           <GalleryCard key={it.gid} item={{ ...it, thumb: it.cover }} nav={nav} toast={toast}
-            onClick={() => nav({ name: 'gallery', gid: it.gid, token: it.token })}
+            onClick={() => nav({ name: 'gallery', gid: it.gid, token: it.token, list: items.map((x: any) => ({ gid: x.gid, token: x.token, title: x.title })) })}
             onContextMenu={(e: any) => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, item: it }); }} />
         ))}
       </div>
