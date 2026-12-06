@@ -48,6 +48,19 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
   const [savedSearches, setSavedSearches] = useState<any[]>([]);
   const [savedTags, setSavedTags] = useState<any[]>([]);
   const [fCats, setFCats] = useState<number>(() => (lastFilter.query === (route.query || '') ? lastFilter.fCats : 0));   // 要排除的分类掩码（官方 f_cats）
+  // 合集模式：localStorage 在 Electron 的 file:// 页面重启后会丢，改以主进程 settings 为准
+  const [collection, setCollection] = useState<boolean>(() => {
+    try { const ls = localStorage.getItem('ehview.collection'); if (ls === '1') return true; if (ls === '0') return false; } catch (e) {}
+    return !!(settings && settings.ui && settings.ui.collection);
+  });
+  const toggleCollection = () => {
+    setCollection((v) => {
+      const n = !v;
+      try { localStorage.setItem('ehview.collection', n ? '1' : '0'); } catch (e) {}
+      try { api.saveSettings({ ui: { ...((settings && settings.ui) || {}), collection: n } }); } catch (e) {}
+      return n;
+    });
+  };
   const busyRef = useRef(false);
   const nextRef = useRef('');
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -202,6 +215,11 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
         })}
         {fCats !== 0 && <button className="cat-btn reset" onClick={() => setFCats(0)}>重置筛选</button>}
         <button
+          className={'cat-btn ai-toggle' + (collection ? ' on' : '')}
+          onClick={toggleCollection}
+          title="合集模式：阅读时把搜索结果中后续 10 个图集的页合并到左侧缩略图列表，可连续翻阅"
+        >{collection ? '📚 合集模式已开' : '📚 合集模式'}</button>
+        <button
           className={'cat-btn ai-toggle' + (!noFilter ? ' on' : '')}
           onClick={() => setNoFilter((v) => !v)}
           title="关闭站点的标签/上传者/语言软过滤（f_sft/f_sfu/f_sfl），同时显示本地隐藏的 AI 图"
@@ -236,7 +254,7 @@ export default function SearchPage({ route, nav, toast, settings }: any) {
 
       <div className="grid">
         {visibleItems.map((it, i) => (
-          <GalleryCard key={it.gid} item={it} onClick={() => { const mm = searchMemo.get(listKeyRef.current); if (mm) mm.lastIndex = i; nav({ name: 'gallery', gid: it.gid, token: it.token, list: visibleItems.map((x: any) => ({ gid: x.gid, token: x.token, title: x.title })) }); }} nav={nav} toast={toast} settings={settings} />
+          <GalleryCard key={it.gid} item={it} onClick={() => { const mm = searchMemo.get(listKeyRef.current); if (mm) mm.lastIndex = i; nav({ name: 'gallery', gid: it.gid, token: it.token, list: visibleItems.map((x: any) => ({ gid: x.gid, token: x.token, title: x.title })), collection, search: { query: route.query || '', fCats, noFilter, next: nextRef.current } }); }} nav={nav} toast={toast} settings={settings} />
         ))}
       </div>
 

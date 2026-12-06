@@ -41,7 +41,7 @@ export default function App() {
   const setRouteWithHistory = useCallback((next: any) => {
     if (next && next.name === 'gallery' && route && (route.name === 'search' || route.name === 'favorites' || route.name === 'history' || route.name === 'library')) {
       // 记住列表页及其图集顺序，阅读器靠它无缝切到下一个图集
-      listReturnRef.current = { ...route, list: Array.isArray(next.list) ? next.list : [] };
+      listReturnRef.current = { ...route, list: Array.isArray(next.list) ? next.list : [], collection: !!next.collection, search: next.search || null };
     }
     setRoute(next);
   }, [route]);

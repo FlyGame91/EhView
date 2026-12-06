@@ -52,7 +52,7 @@ const SECRET_TOKENS = [
   'Adminis' + 'trator',
   'sunligh' + '91',
 ];
-const WHITELIST_FILES = ['package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'index.html', 'README.md', 'LICENSE'];
+const WHITELIST_FILES = ['package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'index.html', 'README.md', 'LICENSE', 'icon.ico', 'icon.png'];
 const WHITELIST_DIRS = ['electron', 'src', 'scripts'];
 
 const log = (...a) => console.log('[release]', ...a);
@@ -143,6 +143,11 @@ function syncDir(rel) {
   }
 }
 syncDir('dist'); syncDir('electron');
+// 应用图标：main.js 引用 app/icon.ico，打包目录里必须有
+for (const f of ['icon.ico', 'icon.png']) {
+  const sp = path.join(SRC, f);
+  if (fs.existsSync(sp)) fs.copyFileSync(sp, path.join(SRC, 'release', 'EhView', 'resources', 'app', f));
+}
 // 同步 sharp 及其运行时依赖（webp 转 PNG 用），否则打包版「复制图片」会失败
 for (const d of ['node_modules/sharp', 'node_modules/@img', 'node_modules/detect-libc', 'node_modules/semver']) syncDir(d);
 fs.copyFileSync(path.join(SRC, 'package.json'), path.join(SRC, 'release/EhView/resources/app/package.json'));

@@ -41,18 +41,97 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
       setLoading(false);
       if (!r.ok) { setErr(r.error); return; }
       const list = (r.data.pages || []).slice().sort((a: any, b: any) => (a.index || 0) - (b.index || 0));
-      setPages(list);
+      setPages(list.map((p: any) => ({ ...p, gid, token, title })));
       if (!list.length) setErr('无法获取页面列表（可能需要登录）');
     })();
   }, [gid, token]);
 
-  // 侧栏缩略图：先用详情页缓存，再按需补拉后续批次
+  // 合集模式：滚动窗口 + 搜索列表续页
+  const collection = !!(listReturn && listReturn.collection);
+  const searchCtx = (listReturn && listReturn.search) || null;
+  const [dynList, setDynList] = useState<any[]>(() => (listReturn && Array.isArray(listReturn.list) ? listReturn.list : []));
+  const nextCursorRef = useRef<string>((searchCtx && searchCtx.next) || '');
+  const searchBusyRef = useRef(false);
+  const appendedUpToRef = useRef(-1);   // 已追加到 list 的哪个索引（滚动窗口游标）
+
+  // 列表已经吃到末尾、且还有搜索下一页 → 拉下一页追加（合集模式专用）
+  useEffect(() => {
+    if (!collection || !searchCtx) return;
+    if (appendedUpToRef.current < dynList.length - 1) return;   // 还没追加到列表末尾
+    if (!nextCursorRef.current) return;
+    if (searchBusyRef.current) return;
+    searchBusyRef.current = true;
+    let stopped = false;
+    (async () => {
+      try {
+        const r = await api.search({ query: searchCtx.query || '', cats: [], fCats: searchCtx.fCats, disableFilters: !!searchCtx.noFilter, cursor: nextCursorRef.current });
+        if (stopped) return;
+        if (r.ok) {
+          const items = (r.items || []).map((x: any) => ({ gid: x.gid, token: x.token, title: x.title }));
+          nextCursorRef.current = r.next || '';
+          if (items.length) setDynList((prev) => [...prev, ...items]);
+        }
+      } catch (e) {}
+      searchBusyRef.current = false;
+    })();
+    return () => { stopped = true; };
+  }, [collection, dynList, searchCtx, pages.length]);
+
+  useEffect(() => {
+    if (!collection || !pages.length) return;
+    const list = dynList;
+    const curGid = (pages[idx] && pages[idx].gid) || gid;
+    const curPos = list.findIndex((x: any) => String(x.gid) === String(curGid));
+    if (curPos < 0) return;
+    // 滚动窗口：始终保证「当前图集之后还有 10 本」；翻到下一本时自动补一本
+    const targetEnd = Math.min(list.length - 1, curPos + 10);
+    if (appendedUpToRef.current < curPos) appendedUpToRef.current = curPos;
+    if (appendedUpToRef.current >= targetEnd) return;
+    let stopped = false;
+    (async () => {
+      const added: any[] = [];
+      let next = appendedUpToRef.current + 1;
+      let lastDone = appendedUpToRef.current;
+      const CONC = 3;   // 并发拉 3 本的页列表，否则翻到新图集要等十几秒
+      const worker = async () => {
+        while (!stopped) {
+          const i = next++;
+          if (i > targetEnd) return;
+          const g = list[i];
+          if (g) {
+            try {
+              const r = await api.pages(g.gid, g.token);
+              if (r.ok) {
+                const ps = (r.data.pages || []).slice().sort((a: any, b: any) => (a.index || 0) - (b.index || 0))
+                  .map((p: any) => ({ ...p, gid: g.gid, token: g.token, title: g.title }));
+                added.push(...ps);
+              }
+            } catch (e) {}
+          }
+          lastDone = Math.max(lastDone, i);
+          appendedUpToRef.current = lastDone;
+        }
+      };
+      await Promise.all(Array.from({ length: CONC }, worker));
+      if (stopped || !added.length) return;
+      // 一次性合并，避免每拉一本就 setPages 触发 effect 重启
+      setPages((prev) => {
+        const have = new Set(prev.map((x: any) => x.gid + '/' + x.index));
+        return [...prev, ...added.filter((x: any) => !have.has(x.gid + '/' + x.index))];
+      });
+    })();
+    return () => { stopped = true; };
+  }, [collection, gid, idx, pages, dynList]);
   const loadSb = useCallback(async (p: number, replace = false) => {
     if (sbBusyRef.current) return;
     sbBusyRef.current = true;
     setSbBusy(true);
     try {
-      const r = await api.thumbs(gid, token, p);
+      // 超时兜底：请求悬挂时不能让「加载中」永远卡住
+      const r = await Promise.race([
+        api.thumbs(gid, token, p) as any,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('thumb timeout')), 12000)),
+      ]) as any;
       if (r.ok && r.data && r.data.thumbs) {
         const list = r.data.thumbs;
         setSbThumbs((prev) => {
@@ -66,6 +145,42 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     sbBusyRef.current = false;
     setSbBusy(false);
   }, [gid, token]);
+
+  // 合集模式：后台把每个图集的缩略图批次合并进 pages（侧栏用）
+  const thumbsLoadedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!collection || !pages.length) return;
+    let stopped = false;
+    (async () => {
+      const groups = new Map<string, { gid: string; token: string; total: number }>();
+      for (const p of pages) {
+        const k = p.gid + '/' + p.token;
+        if (!groups.has(k)) groups.set(k, { gid: p.gid, token: p.token, total: 0 });
+        groups.get(k)!.total++;
+      }
+      for (const { gid: g2, token: t2, total } of groups.values()) {
+        if (stopped) return;
+        if (thumbsLoadedRef.current.has(g2)) continue;
+        thumbsLoadedRef.current.add(g2);
+        const batches = Math.ceil(total / 20);
+        for (let b = 0; b < batches; b++) {
+          if (stopped) return;
+          try {
+            const r = await api.thumbs(g2, t2, b);
+            if (!r.ok || !r.data) break;
+            const map = new Map<number, any>((r.data.thumbs || []).map((t: any) => [t.index, t] as [number, any]));
+            setPages((prev) => prev.map((x: any) => {
+              if (x.gid !== g2) return x;
+              const t = map.get(x.index);
+              return t ? { ...x, thumb: t.thumb, thumbInfo: t } : x;
+            }));
+          } catch (e) {}
+          await new Promise((r2) => setTimeout(r2, 100));
+        }
+      }
+    })();
+    return () => { stopped = true; };
+  }, [collection, pages.length]);
 
   useEffect(() => {
     const cached = getCachedThumbs(gid, token);
@@ -108,11 +223,11 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     }
     const p = pages[i];
     try {
-      const r = await api.image(p.pageToken, gid, p.index || i + 1);
+      const r = await api.image(p.pageToken, p.gid || gid, p.index || i + 1);
       if (r.ok) {
-        cacheRef.current.set(i, { ...r.data, idx: i });
+        cacheRef.current.set(i, { ...r.data, idx: i, gid: p.gid || gid });
         // 只有请求回来时仍停留在这一页，才允许上屏（防止后发先至的旧请求覆盖）
-        if (i === idxRef.current) setCur({ ...r.data, idx: i });
+        if (i === idxRef.current) setCur({ ...r.data, idx: i, gid: p.gid || gid });
       } else if (i === idxRef.current) {
         setImgErr(r.error);
       }
@@ -125,7 +240,7 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
   // 旧实现只解析 URL、不下图片，翻页时仍然要现下，等于没预载
   useEffect(() => {
     if (!pages.length) return;
-    const AHEAD = 5;      // 后面 5 张（重点）
+    const AHEAD = 10;     // 后面 10 张（合集模式下按合并后的虚拟序列预载，可跨图集）
     const BEHIND = 2;     // 前面 2 张（回看用）
     const CONCURRENCY = 3; // 并发上限，避免触发站点限流
     const targets: number[] = [];
@@ -141,14 +256,14 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
         const n = queue[cursor++];
         const p = pages[n];
         try {
-          const rr = await api.image(p.pageToken, gid, p.index || n + 1, { prefetch: true });
-          if (rr.ok) cacheRef.current.set(n, { ...rr.data, idx: n });   // 数据有效就保留，不因翻页丢弃
+          const rr = await api.image(p.pageToken, p.gid || gid, p.index || n + 1, { prefetch: true });
+          if (rr.ok) cacheRef.current.set(n, { ...rr.data, idx: n, gid: p.gid || gid });   // 数据有效就保留，不因翻页丢弃
         } catch (e) {}
       }
     };
     Promise.all(Array.from({ length: CONCURRENCY }, worker)).catch(() => {});
     return () => { stopped = true; };
-  }, [idx, pages, gid]);
+  }, [idx, pages, gid, collection]);
 
   // 侧栏滚到底继续加载；当前页变化时把高亮项滚进视野
   useEffect(() => {
@@ -157,12 +272,13 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     const onScroll = () => {
       if (sbBusyRef.current) return;
       if (el.scrollHeight - el.scrollTop - el.clientHeight > 200) return;
+      if (collection) return;   // 合集模式的侧栏用 pages 自带缩略图，不需要再按批拉 sbThumbs
       if (sbThumbs.length >= pages.length) return;
       loadSb(sbPage + 1);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, [sbThumbs.length, sbPage, pages.length, showSidebar, loadSb]);
+  }, [sbThumbs.length, sbPage, pages.length, showSidebar, loadSb, collection]);
 
   useEffect(() => {
     if (!showSidebar) return;
@@ -173,15 +289,17 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
   // 列表顺序：用于在最后一页无缝切到下一个图集
   const navList = (listReturn && listReturn.list) || [];
   const navPos = navList.findIndex((x: any) => String(x.gid) === String(gid));
-  const nextGallery = navPos >= 0 && navPos < navList.length - 1 ? navList[navPos + 1] : null;
-  const prevGallery = navPos > 0 ? navList[navPos - 1] : null;
+  // 合集模式下禁用图集切换（连续浏览，翻到末尾应靠追加续页，不是跳集）
+  const nextGallery = collection ? null : (navPos >= 0 && navPos < navList.length - 1 ? navList[navPos + 1] : null);
+  const prevGallery = collection ? null : (navPos > 0 ? navList[navPos - 1] : null);
 
   // PageUp / PageDown：直接切换列表里的上一个 / 下一个图集（与当前页码无关）
   const switchGallery = useCallback((dir: number) => {
+    if (collection) { toast('合集模式下已禁用图集切换'); return; }
     const target = dir > 0 ? nextGallery : prevGallery;
     if (!target) { toast(dir > 0 ? '已经是列表最后一个图集' : '已经是列表第一个图集'); return; }
     nav({ name: 'reader', gid: target.gid, token: target.token, index: 0, title: target.title });
-  }, [nextGallery, prevGallery, nav, toast]);
+  }, [collection, nextGallery, prevGallery, nav, toast]);
 
   // 相对步进：用 idxRef 取实时页，避免同一渲染帧内连点多次只前进一页
   const step = useCallback((delta: number) => {
@@ -196,7 +314,7 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     setIdx(n);
     setCur((c: any) => (c && c.idx === n ? c : null));
     setImgErr('');
-    if (pages.length) api.libSetRead(gid, n + 1, pages.length);
+    if (pages.length) api.libSetRead((pages[n] && pages[n].gid) || gid, (pages[n] && pages[n].index) || n + 1, pages.length);
     if (stageRef.current) stageRef.current.scrollTop = 0;
     return n;
   }, [pages.length, gid, nextGallery, nav]);
@@ -208,7 +326,7 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     setIdx(n);
     setCur((c: any) => (c && c.idx === n ? c : null));   // 清掉不属于新页的画面
     setImgErr('');
-    if (pages.length) api.libSetRead(gid, n + 1, pages.length);
+    if (pages.length) api.libSetRead((pages[n] && pages[n].gid) || gid, (pages[n] && pages[n].index) || n + 1, pages.length);
     if (stageRef.current) stageRef.current.scrollTop = 0;
   }, [pages.length, gid]);
 
@@ -306,7 +424,8 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
   // local: 主进程已按缓存键命中，直接读本地文件（零网络）
   // 只有「当前页自己的数据」才允许上屏，彻底杜绝预览与主图不一致
   const curOk = cur && (cur.idx === undefined || cur.idx === idx);
-  const imgSrc = curOk ? (cur.local ? api.imgKey(cur.key, cur.ext, gid) : (cur.src ? api.img(cur.src, gid) : '')) : '';
+  const curGid = (cur && cur.gid) || gid;
+  const imgSrc = curOk ? (cur.local ? api.imgKey(cur.key, cur.ext, curGid) : (cur.src ? api.img(cur.src, curGid) : '')) : '';
 
   imgSrcRef.current = imgSrc;
   const dlPct = dlProgress && dlProgress.total > 0 ? Math.min(100, (dlProgress.received / dlProgress.total) * 100) : null;
@@ -315,12 +434,12 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
     <div className={'reader mode-' + mode + (continuous ? ' continuous' : '') + (showSidebar ? ' has-sidebar' : '')}>
       {showSidebar && (
         <aside className="sb" ref={sbRef}>
-          {sbThumbs.map((t: any) => {
+          {(collection ? pages.map((p: any, i: number) => ({ index: i + 1, thumb: p.thumb, bgX: p.thumbInfo && p.thumbInfo.bgX, bgY: p.thumbInfo && p.thumbInfo.bgY, w: p.thumbInfo && p.thumbInfo.w, h: p.thumbInfo && p.thumbInfo.h, gid: p.gid })) : sbThumbs).map((t: any) => {
             const w = t.w || 200, h = t.h || 283;
             const scale = 104 / w;
             return (
               <div
-                key={t.index}
+                key={t.index + '@' + (t.gid || '')}
                 className={'sb-thumb' + (t.index - 1 === idx ? ' active' : '')}
                 style={{ height: Math.round(104 * (h / w)) }}
                 onClick={(e) => { e.stopPropagation(); go(t.index - 1); }}
@@ -331,7 +450,7 @@ export default function ReaderPage({ gid, token, startIndex, title, nav, toast, 
                   className="sb-inner"
                   style={{
                     width: w, height: h,
-                    backgroundImage: t.thumb ? 'url(' + api.img(t.thumb, gid) + ')' : 'none',
+                    backgroundImage: t.thumb ? 'url(' + api.img(t.thumb, t.gid || gid) + ')' : 'none',
                     backgroundPosition: (t.bgX || 0) + 'px ' + (t.bgY || 0) + 'px',
                     transform: 'scale(' + scale + ')',
                   }}
